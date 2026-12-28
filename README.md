@@ -1,0 +1,28 @@
+# BaiKTHP_Phan_Tan — Hệ thống phê duyệt tài liệu phân tán (Đề tài 12)
+
+Hệ thống quản lý quy trình gửi và phê duyệt tài liệu theo kiến trúc phân tán trên nền tảng **.NET 10**, **PostgreSQL**, **RabbitMQ**, **SignalR** và **Docker Compose**.
+
+## Kiến trúc tổng thể
+
+```text
+Client (Console .NET 10)
+   ├── REST/JSON ──► Document API (:5000) ──► PostgreSQL (document_db)
+   │                        │
+   │                        ▼
+   │                    RabbitMQ (docapproval.events / retry / DLQ)
+   │                        │
+   │                        ▼
+   └── SignalR ◄──── Notification Service (:5001) ──► PostgreSQL (notification_db)
+```
+
+## Cấu trúc dự án
+
+- `src/DocApproval.Contracts` — DTOs, enum trạng thái, event contracts và hằng số RabbitMQ/HTTP dùng chung.
+- `src/DocApproval.DocumentApi` — ASP.NET Core Minimal API quản lý tài liệu, lịch sử xử lý và phát sự kiện.
+- `src/DocApproval.NotificationService` — Worker tiêu thụ RabbitMQ, đảm bảo idempotent, lưu thông báo và đẩy realtime qua SignalR.
+- `src/DocApproval.Client` — Console App hỗ trợ tương tác và demo tự động.
+
+## Trạng thái triển khai
+
+Đang thực hiện theo lộ trình 11 ngày (Git Flow: `main` ← `develop` ← `feature/day-XX-...`).
+- [x] Ngày 1: Khởi tạo repository, solution .NET 10, shared contracts và Git Flow.

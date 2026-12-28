@@ -1,0 +1,43 @@
+# Build outputs
+bin/
+obj/
+out/
+
+# User-specific files
+*.user
+*.userosscache
+*.sln.docstates
+*.suo
+*.rsuser
+
+# IDE / Editors
+.vs/
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+!.env.example
+appsettings.Development.local.json
+appsettings.*.local.json
+
+# Logs & test results
+logs/
+*.log
+TestResults/
+coverage/
+
+# Docker / local data
+data/
+pgdata/
+rabbitmq_data/
+
+# Publish output
+publish/
+artifacts/
