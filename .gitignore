@@ -34,9 +34,9 @@ TestResults/
 coverage/
 
 # Docker / local data
-data/
-pgdata/
-rabbitmq_data/
+/data/
+/pgdata/
+/rabbitmq_data/
 
 # Publish output
 publish/
