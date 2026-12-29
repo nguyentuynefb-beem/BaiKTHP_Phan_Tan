@@ -26,3 +26,4 @@ Client (Console .NET 10)
 
 Đang thực hiện theo lộ trình 11 ngày (Git Flow: `main` ← `develop` ← `feature/day-XX-...`).
 - [x] Ngày 1: Khởi tạo repository, solution .NET 10, shared contracts và Git Flow.
+- [x] Ngày 2: Hạ tầng Docker dev (PostgreSQL + RabbitMQ), EF Core entities/DbContext và migration `InitialCreate` cho `document_db`.

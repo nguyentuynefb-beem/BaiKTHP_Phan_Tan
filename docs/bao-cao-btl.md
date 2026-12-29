@@ -77,7 +77,34 @@ Client (Console .NET 10)
   - `3612f26` — `chore: scaffold dotnet 10 solution and four service projects`
   - `ee4c259` — `feat(contracts): add shared document status, event contracts and rabbitmq constants`
 
-*(Các mục Ngày 2 → Ngày 11 sẽ được cập nhật cuốn chiếu khi từng giai đoạn hoàn tất.)*
+### Ngày 2 (`29/12/2026`) — Hạ tầng Docker dev, Thiết kế PostgreSQL (`document_db`) & EF Core Migration
+- **Nhánh thực hiện:** `feature/day-02-database-efcore` (tách từ `develop`, chờ review/merge).
+- **Hạ tầng Docker (`docker-compose.yml` & `infra/postgres/init-databases.sql`):**
+  - Container `postgres` (`postgres:17-alpine`, cổng `5432`): tự tạo DB `document_db` qua biến môi trường `POSTGRES_DB` và chạy script `init-databases.sql` để tạo thêm DB riêng `notification_db` (idempotent bằng `\gexec`).
+  - Container `rabbitmq` (`rabbitmq:4-management-alpine`, cổng AMQP `5672` & Management UI `15672`): gắn volume bền vững và healthcheck `rabbitmq-diagnostics -q ping`.
+  - Mạng nội bộ Docker `docapproval-net` (`bridge`), toàn bộ thông số đọc từ biến môi trường (mặc định khớp `.env.example`).
+- **Tích hợp EF Core + Npgsql trên `DocApproval.DocumentApi`:**
+  - Cài đặt `Npgsql.EntityFrameworkCore.PostgreSQL` và `Microsoft.EntityFrameworkCore.Design` (`10.*`, phiên bản runtime `10.0.16`).
+  - Thực thể miền (`src/DocApproval.DocumentApi/Domain/`):
+    - `Document.cs`: `Id`, `Title`, `Content`, `Status`, `CreatedBy`, `AssignedApproverId`, `CreatedAt`, `UpdatedAt`, quan hệ 1–N `Histories`.
+    - `DocumentHistory.cs`: `Id`, `DocumentId`, `Action`, `FromStatus`, `ToStatus`, `ActorId`, `ActorRole`, `Comment`, `CorrelationId`, `OccurredAt`.
+  - `DocumentDbContext.cs` ánh xạ 2 bảng `documents` và `document_histories` (`Status`/`FromStatus`/`ToStatus` lưu dạng chuỗi `varchar(32)`, cascade delete khi xóa tài liệu, đánh chỉ mục `Status`, `AssignedApproverId`, `CreatedBy` và composite index `(DocumentId, OccurredAt)`).
+  - `DocumentDbContextFactory.cs` hỗ trợ sinh migration design-time không cần database đang chạy.
+  - Tách chuỗi kết nối vào `ConnectionStrings:DocumentDb` (`appsettings.json` để trống cho môi trường production/Docker env var, `appsettings.Development.json` dùng cấu hình local dev).
+  - `Program.cs` tích hợp `ApplyMigrationsAsync` khi chạy ở môi trường `Development` (retry tối đa 5 lần với độ trễ tăng dần `attempt * 2` giây nếu PostgreSQL chưa sẵn sàng) và endpoint kiểm tra `GET /`.
+- **Migration đã sinh:** `20261229122427_InitialCreate` (`Data/Migrations/`).
+- **Sửa lỗi cấu hình phát hiện trong quá trình làm:** chỉnh quy tắc `.gitignore` từ `data/` sang `/data/` (cùng `/pgdata/`, `/rabbitmq_data/`) để Git trên Windows (không phân biệt hoa/thường) không bỏ qua thư mục mã nguồn `src/DocApproval.DocumentApi/Data`.
+- **Kết quả kiểm thử Ngày 2:**
+  - `dotnet build BaiKTHP_Phan_Tan.sln --no-restore`: thành công (**`0 Warning(s)`, `0 Error(s)`**).
+  - `docker compose config --quiet`: hợp lệ (`docker-compose.yml OK`).
+  - `dotnet ef migrations script --idempotent`: sinh DDL PostgreSQL hợp lệ cho bảng `documents`, `document_histories`, khóa ngoại cascade và toàn bộ chỉ mục.
+  - *Lưu ý:* Tại thời điểm kiểm thử, Docker Desktop engine chưa được bật (`dockerDesktopLinuxEngine` chưa chạy) nên chưa thể khởi động container `postgres`/`rabbitmq` thực tế để áp dụng migration trực tiếp; sẽ kiểm chứng runtime ngay khi bật Docker Desktop.
+- **Commit liên quan:**
+  - `1a51f4b` — `chore(infra): add docker compose for postgres and rabbitmq with init script`
+  - `449c4f7` — `feat(document-api): add document and history entities with ef core dbcontext`
+  - `f119984` — `feat(document-api): create initial postgresql migration and startup migration`
+
+*(Các mục Ngày 3 → Ngày 11 sẽ được cập nhật cuốn chiếu khi từng giai đoạn hoàn tất.)*
 
 ---
 
