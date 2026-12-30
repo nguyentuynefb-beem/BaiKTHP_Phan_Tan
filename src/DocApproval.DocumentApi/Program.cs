@@ -1,4 +1,6 @@
 using DocApproval.DocumentApi.Data;
+using DocApproval.DocumentApi.Endpoints;
+using DocApproval.DocumentApi.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -13,19 +15,36 @@ if (string.IsNullOrWhiteSpace(connectionString))
 builder.Services.AddDbContext<DocumentDbContext>(options =>
     options.UseNpgsql(connectionString));
 
+builder.Services.AddOpenApi();
+
 var app = builder.Build();
+
+app.UseMiddleware<CorrelationIdMiddleware>();
 
 if (app.Environment.IsDevelopment())
 {
-    await ApplyMigrationsAsync(app);
+    app.MapOpenApi();
+
+    if (app.Configuration.GetValue("Database:AutoMigrateOnStartup", true))
+    {
+        await ApplyMigrationsAsync(app);
+    }
 }
 
 app.MapGet("/", () => Results.Ok(new
 {
     service = "DocApproval.DocumentApi",
     status = "running",
-    database = "document_db"
+    database = "document_db",
+    endpoints = new[]
+    {
+        "POST /documents",
+        "GET /documents?status=&approverId=&createdBy=",
+        "GET /documents/{id}"
+    }
 }));
+
+app.MapDocumentEndpoints();
 
 app.Run();
 
