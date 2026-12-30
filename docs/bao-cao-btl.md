@@ -104,7 +104,36 @@ Client (Console .NET 10)
   - `449c4f7` — `feat(document-api): add document and history entities with ef core dbcontext`
   - `f119984` — `feat(document-api): create initial postgresql migration and startup migration`
 
-*(Các mục Ngày 3 → Ngày 11 sẽ được cập nhật cuốn chiếu khi từng giai đoạn hoàn tất.)*
+### Ngày 3 (`30/12/2026`) — Document API: CRUD, Tra cứu, Danh tính giả lập & OpenAPI
+- **Nhánh thực hiện:** `feature/day-03-document-crud-api` (xếp chồng trên `feature/day-02-database-efcore` do `origin/develop` chưa merge Ngày 2; chờ bạn merge lần lượt Ngày 2 → Ngày 3 vào `develop`).
+- **Middleware & Định danh giả lập (`src/DocApproval.DocumentApi/Infrastructure/`):**
+  - `CorrelationIdMiddleware.cs`: đọc header `X-Correlation-Id` từ request (hoặc tự sinh GUID dạng 32 ký tự `N`), lưu vào `HttpContext.Items`, phản hồi lại qua header `X-Correlation-Id` và mở logging scope `CorrelationId`.
+  - `UserContext.cs`: đọc và xác thực header `X-User-Id` (bắt buộc) & `X-User-Role` (`Creator` hoặc `Approver`, chuẩn hóa không phân biệt hoa/thường); trả `400 Bad Request` kèm `ApiError` (`MISSING_USER_ID` / `INVALID_USER_ROLE`) và `correlationId` khi thiếu/sai.
+- **Mapping & Minimal API Endpoints (`src/DocApproval.DocumentApi/Endpoints/`):**
+  - `DocumentMappings.cs`: ánh xạ `Document` → `DocumentSummaryDto` / `DocumentDto` (sắp xếp `Histories` tăng dần theo `OccurredAt`).
+  - `DocumentEndpoints.cs` (nhóm route `/documents`, gắn OpenAPI tags/status codes):
+    - `POST /documents`: chỉ cho phép vai trò `Creator` (`403 FORBIDDEN_ROLE` nếu là `Approver`); kiểm tra `Title` (bắt buộc, ≤ 200 ký tự), `Content` (bắt buộc), `AssignedApproverId` (≤ 100 ký tự); tạo tài liệu trạng thái `Draft` kèm bản ghi `DocumentHistory` đầu tiên (`Action = "Created"`, `FromStatus = null`, `ToStatus = Draft`) và trả `201 Created`.
+    - `GET /documents?status=&approverId=&createdBy=`: tra cứu danh sách dạng `DocumentSummaryDto` sắp xếp mới nhất (`UpdatedAt` giảm dần); trả `400 INVALID_STATUS_FILTER` nếu `status` không hợp lệ.
+    - `GET /documents/{id:guid}`: trả chi tiết tài liệu kèm toàn bộ `Histories` (`200 OK` hoặc `404 DOCUMENT_NOT_FOUND`).
+- **Cấu hình & OpenAPI:**
+  - Cài đặt `Microsoft.AspNetCore.OpenApi` (`10.0.16`), đăng ký `AddOpenApi()` và ánh xạ `/openapi/v1.json` ở môi trường `Development`.
+  - Bổ sung cờ cấu hình `Database:AutoMigrateOnStartup` (mặc định `true` trong `appsettings.Development.json`) để linh hoạt kiểm thử cục bộ khi chưa bật PostgreSQL.
+  - Cập nhật `GET /` liệt kê các endpoint hiện có.
+- **Kết quả kiểm thử Ngày 3:**
+  - `dotnet build BaiKTHP_Phan_Tan.sln --no-restore`: thành công (**`0 Warning(s)`, `0 Error(s)`**).
+  - Smoke-test trực tiếp `DocApproval.DocumentApi` (cổng `5099`, `--Database:AutoMigrateOnStartup=false`):
+    - `GET /` → `200 OK` (tự sinh header `X-Correlation-Id`).
+    - `GET /openapi/v1.json` (gửi `X-Correlation-Id: corr-test-day3`) → `200 OK`, echo đúng `corr-test-day3`, tài liệu OpenAPI `8479` bytes.
+    - `POST /documents` thiếu header → `400 MISSING_USER_ID`.
+    - `POST /documents` với vai trò `Approver` → `403 FORBIDDEN_ROLE`.
+    - `POST /documents` tiêu đề rỗng → `400 INVALID_TITLE`.
+    - `GET /documents?status=Bogus` → `400 INVALID_STATUS_FILTER`.
+  - *Lưu ý:* Docker Desktop engine hiện chưa bật (`dockerDesktopLinuxEngine` chưa chạy) nên chưa kiểm thử round-trip CRUD trực tiếp trên PostgreSQL `document_db`; sẽ kiểm chứng end-to-end ngay khi bật Docker Desktop.
+- **Commit liên quan:**
+  - `5704902` — `feat(document-api): add simulated user context and correlation id middleware`
+  - `cd90b29` — `feat(document-api): implement create, query and detail document endpoints with openapi`
+
+*(Các mục Ngày 4 → Ngày 11 sẽ được cập nhật cuốn chiếu khi từng giai đoạn hoàn tất.)*
 
 ---
 
