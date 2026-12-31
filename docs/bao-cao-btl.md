@@ -133,7 +133,38 @@ Client (Console .NET 10)
   - `5704902` — `feat(document-api): add simulated user context and correlation id middleware`
   - `cd90b29` — `feat(document-api): implement create, query and detail document endpoints with openapi`
 
-*(Các mục Ngày 4 → Ngày 11 sẽ được cập nhật cuốn chiếu khi từng giai đoạn hoàn tất.)*
+### Ngày 4 (`31/12/2026`) — Document API: Quy trình phê duyệt (`submit`/`approve`/`reject`) & `IDocumentEventPublisher`
+- **Nhánh thực hiện:** `feature/day-04-workflow-transitions` (xếp chồng trên `feature/day-03-document-crud-api` do `origin/develop` chưa merge Ngày 2–3; chờ bạn merge theo thứ tự Ngày 2 → Ngày 3 → Ngày 4 vào `develop`, có thể gắn tag milestone `v0.4.0` khi đưa lên `main`).
+- **Ràng buộc nghiệp vụ / State Machine (`src/DocApproval.DocumentApi/Domain/DocumentWorkflowRules.cs`):**
+  - `ValidateSubmit`: chỉ `Creator` (`403 FORBIDDEN_ROLE`), đúng chủ sở hữu tài liệu (`403 NOT_DOCUMENT_OWNER`), trạng thái nguồn phải là `Draft` (`409 INVALID_STATUS_TRANSITION`), bắt buộc có `AssignedApproverId` (`400 APPROVER_REQUIRED`, ≤ 100 ký tự), `Comment` ≤ 1000 ký tự.
+  - `ValidateApprove`: chỉ `Approver` (`403 FORBIDDEN_ROLE`), trạng thái nguồn phải là `Submitted` (`409 INVALID_STATUS_TRANSITION`), đúng người phê duyệt được gán (`403 NOT_ASSIGNED_APPROVER`), `Comment` ≤ 1000 ký tự.
+  - `ValidateReject`: tương tự `ValidateApprove` và bắt buộc `Reason` không rỗng (`400 REJECT_REASON_REQUIRED`, ≤ 1000 ký tự).
+- **Lớp trừu tượng phát sự kiện (`src/DocApproval.DocumentApi/Messaging/`):**
+  - `IDocumentEventPublisher.cs`: giao diện `PublishStatusChangedAsync(DocumentStatusChangedEvent, CancellationToken)` trả `EventPublishResult(Published, Warning)`.
+  - `LoggingDocumentEventPublisher.cs`: bản cài đặt tạm (placeholder trước khi gắn RabbitMQ ở Ngày 5), ghi log cấu trúc sự kiện và trả `Published = false` kèm cảnh báo rõ ràng.
+- **Endpoints chuyển trạng thái (`src/DocApproval.DocumentApi/Endpoints/DocumentEndpoints.cs`):**
+  - `POST /documents/{id:guid}/submit` (`Draft` → `Submitted`), `POST /documents/{id:guid}/approve` (`Submitted` → `Approved`), `POST /documents/{id:guid}/reject` (`Submitted` → `Rejected`).
+  - Mỗi thao tác chạy trong **database transaction** nguyên tử (`BeginTransactionAsync` → cập nhật `Document` + thêm `DocumentHistory` → `SaveChangesAsync` → `CommitAsync`).
+  - Sau khi commit mới tạo `DocumentStatusChangedEvent` (`EventType` tương ứng `document.submitted`/`document.approved`/`document.rejected`) và gọi `IDocumentEventPublisher`.
+  - Hỗ trợ body JSON tùy chọn qua `ReadOptionalJsonAsync<T>` (cho phép gọi `POST .../submit` và `POST .../approve` không cần body).
+  - Phản hồi `200 OK` bằng `DocumentActionResponse(Document, EventPublished, EventWarning, CorrelationId)`.
+- **Sửa lỗi phát hiện khi kiểm thử:** gỡ `.Accepts<T>(...)` khỏi 3 route chuyển trạng thái vì ASP.NET Core Minimal API ép header `Content-Type: application/json` ở tầng routing, gây lỗi `415 Unsupported Media Type` khi client gửi `POST /submit` hoặc `POST /approve` không body.
+- **Kết quả kiểm thử Ngày 4:**
+  - `dotnet build BaiKTHP_Phan_Tan.sln --no-restore`: thành công (**`0 Warning(s)`, `0 Error(s)`**).
+  - Smoke-test trực tiếp `DocApproval.DocumentApi` (cổng `5098`, `--Database:AutoMigrateOnStartup=false`):
+    - `GET /` → `200 OK` (hiển thị đủ 6 endpoint bắt buộc).
+    - `GET /openapi/v1.json` → `200 OK`, đủ 6 path (`/documents`, `/documents/{id}`, `/submit`, `/approve`, `/reject`).
+    - `POST /documents/{id}/submit` (không body, không header) → `400 MISSING_USER_ID` (đã hết lỗi `415`).
+    - `POST /documents/{id}/approve` (không body, không header) → `400 MISSING_USER_ID`.
+    - `POST /documents/{id}/approve` (JSON lỗi) → `400 INVALID_JSON`.
+    - `POST /documents/{id}/reject` (thiếu header) → `400 MISSING_USER_ID`.
+  - *Lưu ý:* Docker Desktop engine hiện chưa bật (`dockerDesktopLinuxEngine` chưa chạy) nên chưa thể kiểm thử full luồng transaction PostgreSQL trực tiếp.
+- **Commit liên quan:**
+  - `1068053` — `feat(document-api): add state transition guards and workflow domain validation`
+  - `8750a9f` — `chore(document-api): introduce IDocumentEventPublisher abstraction`
+  - `596d82c` — `feat(document-api): implement submit, approve and reject endpoints with atomic history`
+
+*(Các mục Ngày 5 → Ngày 11 sẽ được cập nhật cuốn chiếu khi từng giai đoạn hoàn tất.)*
 
 ---
 

@@ -28,3 +28,4 @@ Client (Console .NET 10)
 - [x] Ngày 1: Khởi tạo repository, solution .NET 10, shared contracts và Git Flow.
 - [x] Ngày 2: Hạ tầng Docker dev (PostgreSQL + RabbitMQ), EF Core entities/DbContext và migration `InitialCreate` cho `document_db`.
 - [x] Ngày 3: Document API CRUD & tra cứu (`POST /documents`, `GET /documents`, `GET /documents/{id}`), header giả lập `X-User-Id`/`X-User-Role`, `CorrelationIdMiddleware` và OpenAPI.
+- [x] Ngày 4: Quy trình phê duyệt (`submit`, `approve`, `reject`), state machine guard, transaction lịch sử nguyên tử và `IDocumentEventPublisher`.
