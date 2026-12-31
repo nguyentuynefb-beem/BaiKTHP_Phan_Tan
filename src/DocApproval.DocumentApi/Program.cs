@@ -1,6 +1,7 @@
 using DocApproval.DocumentApi.Data;
 using DocApproval.DocumentApi.Endpoints;
 using DocApproval.DocumentApi.Infrastructure;
+using DocApproval.DocumentApi.Messaging;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -14,6 +15,8 @@ if (string.IsNullOrWhiteSpace(connectionString))
 
 builder.Services.AddDbContext<DocumentDbContext>(options =>
     options.UseNpgsql(connectionString));
+
+builder.Services.AddSingleton<IDocumentEventPublisher, LoggingDocumentEventPublisher>();
 
 builder.Services.AddOpenApi();
 
@@ -40,7 +43,10 @@ app.MapGet("/", () => Results.Ok(new
     {
         "POST /documents",
         "GET /documents?status=&approverId=&createdBy=",
-        "GET /documents/{id}"
+        "GET /documents/{id}",
+        "POST /documents/{id}/submit",
+        "POST /documents/{id}/approve",
+        "POST /documents/{id}/reject"
     }
 }));
 

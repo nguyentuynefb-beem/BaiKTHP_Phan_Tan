@@ -1,13 +1,17 @@
+using System.Text.Json;
 using DocApproval.Contracts;
 using DocApproval.DocumentApi.Data;
 using DocApproval.DocumentApi.Domain;
 using DocApproval.DocumentApi.Infrastructure;
+using DocApproval.DocumentApi.Messaging;
 using Microsoft.EntityFrameworkCore;
 
 namespace DocApproval.DocumentApi.Endpoints;
 
 public static class DocumentEndpoints
 {
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
     public static RouteGroupBuilder MapDocumentEndpoints(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/documents")
@@ -28,6 +32,30 @@ public static class DocumentEndpoints
             .WithName("GetDocumentById")
             .Produces<DocumentDto>(StatusCodes.Status200OK)
             .Produces<ApiError>(StatusCodes.Status404NotFound);
+
+        group.MapPost("/{id:guid}/submit", SubmitDocumentAsync)
+            .WithName("SubmitDocument")
+            .Produces<DocumentActionResponse>(StatusCodes.Status200OK)
+            .Produces<ApiError>(StatusCodes.Status400BadRequest)
+            .Produces<ApiError>(StatusCodes.Status403Forbidden)
+            .Produces<ApiError>(StatusCodes.Status404NotFound)
+            .Produces<ApiError>(StatusCodes.Status409Conflict);
+
+        group.MapPost("/{id:guid}/approve", ApproveDocumentAsync)
+            .WithName("ApproveDocument")
+            .Produces<DocumentActionResponse>(StatusCodes.Status200OK)
+            .Produces<ApiError>(StatusCodes.Status400BadRequest)
+            .Produces<ApiError>(StatusCodes.Status403Forbidden)
+            .Produces<ApiError>(StatusCodes.Status404NotFound)
+            .Produces<ApiError>(StatusCodes.Status409Conflict);
+
+        group.MapPost("/{id:guid}/reject", RejectDocumentAsync)
+            .WithName("RejectDocument")
+            .Produces<DocumentActionResponse>(StatusCodes.Status200OK)
+            .Produces<ApiError>(StatusCodes.Status400BadRequest)
+            .Produces<ApiError>(StatusCodes.Status403Forbidden)
+            .Produces<ApiError>(StatusCodes.Status404NotFound)
+            .Produces<ApiError>(StatusCodes.Status409Conflict);
 
         return group;
     }
@@ -76,11 +104,11 @@ public static class DocumentEndpoints
                 correlationId));
         }
 
-        if (assignedApproverId is { Length: > 100 })
+        if (assignedApproverId is { Length: > DocumentWorkflowRules.MaxApproverIdLength })
         {
             return Results.BadRequest(new ApiError(
                 "INVALID_APPROVER",
-                "AssignedApproverId must be at most 100 characters.",
+                $"AssignedApproverId must be at most {DocumentWorkflowRules.MaxApproverIdLength} characters.",
                 correlationId));
         }
 
@@ -197,5 +225,331 @@ public static class DocumentEndpoints
         }
 
         return Results.Ok(document.ToDto());
+    }
+
+    private static async Task<IResult> SubmitDocumentAsync(
+        Guid id,
+        HttpContext httpContext,
+        DocumentDbContext db,
+        IDocumentEventPublisher eventPublisher,
+        ILoggerFactory loggerFactory,
+        CancellationToken cancellationToken)
+    {
+        var correlationId = httpContext.GetCorrelationId();
+        var logger = loggerFactory.CreateLogger("DocumentEndpoints");
+
+        if (!httpContext.TryGetUserContext(out var user, out var errorResult))
+        {
+            return errorResult!;
+        }
+
+        var (request, jsonError) = await ReadOptionalJsonAsync<SubmitDocumentRequest>(httpContext, correlationId, cancellationToken);
+        if (jsonError is not null)
+        {
+            return jsonError;
+        }
+
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+
+        var document = await db.Documents
+            .Include(d => d.Histories)
+            .FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
+
+        if (document is null)
+        {
+            return Results.NotFound(new ApiError("DOCUMENT_NOT_FOUND", $"Document '{id}' was not found.", correlationId));
+        }
+
+        var comment = string.IsNullOrWhiteSpace(request?.Comment) ? null : request.Comment.Trim();
+        var guardFailure = DocumentWorkflowRules.ValidateSubmit(
+            document,
+            user!,
+            request?.AssignedApproverId,
+            comment,
+            correlationId,
+            out var resolvedApproverId);
+
+        if (guardFailure is not null)
+        {
+            return Results.Json(guardFailure.Error, statusCode: guardFailure.StatusCode);
+        }
+
+        var previousStatus = document.Status;
+        var now = DateTimeOffset.UtcNow;
+
+        document.AssignedApproverId = resolvedApproverId;
+        document.Status = DocumentStatus.Submitted;
+        document.UpdatedAt = now;
+
+        document.Histories.Add(new DocumentHistory
+        {
+            Id = Guid.NewGuid(),
+            DocumentId = document.Id,
+            Action = "Submitted",
+            FromStatus = previousStatus,
+            ToStatus = DocumentStatus.Submitted,
+            ActorId = user!.UserId,
+            ActorRole = user.Role,
+            Comment = comment ?? $"Submitted for approval by '{resolvedApproverId}'.",
+            CorrelationId = correlationId,
+            OccurredAt = now
+        });
+
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        var statusEvent = new DocumentStatusChangedEvent(
+            EventId: Guid.NewGuid(),
+            EventType: RabbitMqConstants.SubmittedRoutingKey,
+            DocumentId: document.Id,
+            Title: document.Title,
+            PreviousStatus: previousStatus,
+            NewStatus: document.Status,
+            ActorId: user.UserId,
+            ActorRole: user.Role,
+            CreatedBy: document.CreatedBy,
+            AssignedApproverId: document.AssignedApproverId,
+            Comment: comment,
+            CorrelationId: correlationId,
+            OccurredAt: now);
+
+        var publishResult = await eventPublisher.PublishStatusChangedAsync(statusEvent, cancellationToken);
+
+        logger.LogInformation(
+            "Document {DocumentId} transitioned {PreviousStatus} -> {NewStatus} by {UserId} (Approver={ApproverId}, EventPublished={EventPublished}).",
+            document.Id,
+            previousStatus,
+            document.Status,
+            user.UserId,
+            document.AssignedApproverId,
+            publishResult.Published);
+
+        return Results.Ok(new DocumentActionResponse(
+            document.ToDto(),
+            publishResult.Published,
+            publishResult.Warning,
+            correlationId));
+    }
+
+    private static async Task<IResult> ApproveDocumentAsync(
+        Guid id,
+        HttpContext httpContext,
+        DocumentDbContext db,
+        IDocumentEventPublisher eventPublisher,
+        ILoggerFactory loggerFactory,
+        CancellationToken cancellationToken)
+    {
+        var correlationId = httpContext.GetCorrelationId();
+        var logger = loggerFactory.CreateLogger("DocumentEndpoints");
+
+        if (!httpContext.TryGetUserContext(out var user, out var errorResult))
+        {
+            return errorResult!;
+        }
+
+        var (request, jsonError) = await ReadOptionalJsonAsync<ApproveDocumentRequest>(httpContext, correlationId, cancellationToken);
+        if (jsonError is not null)
+        {
+            return jsonError;
+        }
+
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+
+        var document = await db.Documents
+            .Include(d => d.Histories)
+            .FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
+
+        if (document is null)
+        {
+            return Results.NotFound(new ApiError("DOCUMENT_NOT_FOUND", $"Document '{id}' was not found.", correlationId));
+        }
+
+        var comment = string.IsNullOrWhiteSpace(request?.Comment) ? null : request.Comment.Trim();
+        var guardFailure = DocumentWorkflowRules.ValidateApprove(document, user!, comment, correlationId);
+        if (guardFailure is not null)
+        {
+            return Results.Json(guardFailure.Error, statusCode: guardFailure.StatusCode);
+        }
+
+        var previousStatus = document.Status;
+        var now = DateTimeOffset.UtcNow;
+
+        document.Status = DocumentStatus.Approved;
+        document.UpdatedAt = now;
+
+        document.Histories.Add(new DocumentHistory
+        {
+            Id = Guid.NewGuid(),
+            DocumentId = document.Id,
+            Action = "Approved",
+            FromStatus = previousStatus,
+            ToStatus = DocumentStatus.Approved,
+            ActorId = user!.UserId,
+            ActorRole = user.Role,
+            Comment = comment ?? "Document approved.",
+            CorrelationId = correlationId,
+            OccurredAt = now
+        });
+
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        var statusEvent = new DocumentStatusChangedEvent(
+            EventId: Guid.NewGuid(),
+            EventType: RabbitMqConstants.ApprovedRoutingKey,
+            DocumentId: document.Id,
+            Title: document.Title,
+            PreviousStatus: previousStatus,
+            NewStatus: document.Status,
+            ActorId: user.UserId,
+            ActorRole: user.Role,
+            CreatedBy: document.CreatedBy,
+            AssignedApproverId: document.AssignedApproverId,
+            Comment: comment,
+            CorrelationId: correlationId,
+            OccurredAt: now);
+
+        var publishResult = await eventPublisher.PublishStatusChangedAsync(statusEvent, cancellationToken);
+
+        logger.LogInformation(
+            "Document {DocumentId} transitioned {PreviousStatus} -> {NewStatus} by {UserId} (EventPublished={EventPublished}).",
+            document.Id,
+            previousStatus,
+            document.Status,
+            user.UserId,
+            publishResult.Published);
+
+        return Results.Ok(new DocumentActionResponse(
+            document.ToDto(),
+            publishResult.Published,
+            publishResult.Warning,
+            correlationId));
+    }
+
+    private static async Task<IResult> RejectDocumentAsync(
+        Guid id,
+        HttpContext httpContext,
+        DocumentDbContext db,
+        IDocumentEventPublisher eventPublisher,
+        ILoggerFactory loggerFactory,
+        CancellationToken cancellationToken)
+    {
+        var correlationId = httpContext.GetCorrelationId();
+        var logger = loggerFactory.CreateLogger("DocumentEndpoints");
+
+        if (!httpContext.TryGetUserContext(out var user, out var errorResult))
+        {
+            return errorResult!;
+        }
+
+        var (request, jsonError) = await ReadOptionalJsonAsync<RejectDocumentRequest>(httpContext, correlationId, cancellationToken);
+        if (jsonError is not null)
+        {
+            return jsonError;
+        }
+
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+
+        var document = await db.Documents
+            .Include(d => d.Histories)
+            .FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
+
+        if (document is null)
+        {
+            return Results.NotFound(new ApiError("DOCUMENT_NOT_FOUND", $"Document '{id}' was not found.", correlationId));
+        }
+
+        var reason = request?.Reason?.Trim();
+        var guardFailure = DocumentWorkflowRules.ValidateReject(document, user!, reason, correlationId);
+        if (guardFailure is not null)
+        {
+            return Results.Json(guardFailure.Error, statusCode: guardFailure.StatusCode);
+        }
+
+        var previousStatus = document.Status;
+        var now = DateTimeOffset.UtcNow;
+
+        document.Status = DocumentStatus.Rejected;
+        document.UpdatedAt = now;
+
+        document.Histories.Add(new DocumentHistory
+        {
+            Id = Guid.NewGuid(),
+            DocumentId = document.Id,
+            Action = "Rejected",
+            FromStatus = previousStatus,
+            ToStatus = DocumentStatus.Rejected,
+            ActorId = user!.UserId,
+            ActorRole = user.Role,
+            Comment = reason,
+            CorrelationId = correlationId,
+            OccurredAt = now
+        });
+
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        var statusEvent = new DocumentStatusChangedEvent(
+            EventId: Guid.NewGuid(),
+            EventType: RabbitMqConstants.RejectedRoutingKey,
+            DocumentId: document.Id,
+            Title: document.Title,
+            PreviousStatus: previousStatus,
+            NewStatus: document.Status,
+            ActorId: user.UserId,
+            ActorRole: user.Role,
+            CreatedBy: document.CreatedBy,
+            AssignedApproverId: document.AssignedApproverId,
+            Comment: reason,
+            CorrelationId: correlationId,
+            OccurredAt: now);
+
+        var publishResult = await eventPublisher.PublishStatusChangedAsync(statusEvent, cancellationToken);
+
+        logger.LogInformation(
+            "Document {DocumentId} transitioned {PreviousStatus} -> {NewStatus} by {UserId} (EventPublished={EventPublished}).",
+            document.Id,
+            previousStatus,
+            document.Status,
+            user.UserId,
+            publishResult.Published);
+
+        return Results.Ok(new DocumentActionResponse(
+            document.ToDto(),
+            publishResult.Published,
+            publishResult.Warning,
+            correlationId));
+    }
+
+    private static async Task<(T? Value, IResult? ErrorResult)> ReadOptionalJsonAsync<T>(
+        HttpContext httpContext,
+        string correlationId,
+        CancellationToken cancellationToken) where T : class
+    {
+        if (httpContext.Request.ContentLength is 0)
+        {
+            return (null, null);
+        }
+
+        if (httpContext.Request.ContentLength is null && string.IsNullOrWhiteSpace(httpContext.Request.ContentType))
+        {
+            return (null, null);
+        }
+
+        try
+        {
+            var value = await JsonSerializer.DeserializeAsync<T>(
+                httpContext.Request.Body,
+                JsonOptions,
+                cancellationToken);
+            return (value, null);
+        }
+        catch (JsonException)
+        {
+            return (null, Results.BadRequest(new ApiError(
+                "INVALID_JSON",
+                "Request body contains invalid JSON.",
+                correlationId)));
+        }
     }
 }
