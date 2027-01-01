@@ -29,3 +29,4 @@ Client (Console .NET 10)
 - [x] Ngày 2: Hạ tầng Docker dev (PostgreSQL + RabbitMQ), EF Core entities/DbContext và migration `InitialCreate` cho `document_db`.
 - [x] Ngày 3: Document API CRUD & tra cứu (`POST /documents`, `GET /documents`, `GET /documents/{id}`), header giả lập `X-User-Id`/`X-User-Role`, `CorrelationIdMiddleware` và OpenAPI.
 - [x] Ngày 4: Quy trình phê duyệt (`submit`, `approve`, `reject`), state machine guard, transaction lịch sử nguyên tử và `IDocumentEventPublisher`.
+- [x] Ngày 5: Tích hợp `RabbitMQ.Client` `7.3.1`, topology bền vững (`docapproval.events`, retry TTL 5s, DLQ) và suy giảm nhẹ nhàng khi broker tạm dừng.

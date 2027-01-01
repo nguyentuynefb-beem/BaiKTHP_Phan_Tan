@@ -164,7 +164,34 @@ Client (Console .NET 10)
   - `8750a9f` — `chore(document-api): introduce IDocumentEventPublisher abstraction`
   - `596d82c` — `feat(document-api): implement submit, approve and reject endpoints with atomic history`
 
-*(Các mục Ngày 5 → Ngày 11 sẽ được cập nhật cuốn chiếu khi từng giai đoạn hoàn tất.)*
+### Ngày 5 (`01/01/2027`) — Tích hợp RabbitMQ Publisher & Topology bền vững trên Document API
+- **Nhánh thực hiện:** `feature/day-05-rabbitmq-publisher` (xếp chồng trên `feature/day-04-workflow-transitions` do `origin/develop` chưa merge Ngày 2–4; chờ bạn merge lần lượt Ngày 2 → 3 → 4 → 5 vào `develop`).
+- **Cập nhật contract (`src/DocApproval.Contracts/RabbitMqConstants.cs`):**
+  - Bổ sung `RetryReturnRoutingKey = "document.retry"` để retry queue dead-letter quay ngược lại topic exchange `docapproval.events` và khớp pattern `document.*`.
+- **Cấu hình & Quản lý kết nối (`RabbitMq.Client` `7.3.1`):**
+  - `RabbitMqOptions.cs`: tách cấu hình `RabbitMq` (`Host`, `Port`, `UserName`, `Password`, `VirtualHost`, `ClientProvidedName`, `ConnectionTimeoutSeconds = 5`) khỏi mã nguồn (`appsettings.json` để trống `Host` cho env var Docker, `appsettings.Development.json` trỏ `localhost:5672`).
+  - `RabbitMqConnectionManager.cs` (`Singleton`, `IAsyncDisposable`):
+    - Kết nối lazy an toàn đa luồng bằng `SemaphoreSlim(1, 1)`, bật `AutomaticRecoveryEnabled = true` và `TopologyRecoveryEnabled = true` (`NetworkRecoveryInterval = 5s`).
+    - Tự động khai báo topology **durable** qua `DeclareTopologyAsync`:
+      - Exchanges: `docapproval.events` (`topic`), `docapproval.retry` (`direct`), `docapproval.dlx` (`direct`).
+      - Queue chính `notification.document-events` (bind `document.*`, DLX → `docapproval.dlx` / `notification.dlq`).
+      - Retry queue `notification.document-events.retry` (bind `notification.retry`, `x-message-ttl = 5000ms`, DLX quay lại `docapproval.events` / `document.retry`).
+      - Dead-letter queue `notification.document-events.dlq` (bind `notification.dlq`).
+    - Hỗ trợ `CanConnectAsync` (phục vụ Health Check Ngày 9) và `InvalidateConnectionAsync` để tái kết nối sạch khi broker lỗi.
+- **Publisher & suy giảm nhẹ nhàng (`RabbitMqDocumentEventPublisher.cs`):**
+  - Thay thế `LoggingDocumentEventPublisher` trong `Program.cs` bằng `RabbitMqDocumentEventPublisher` (Singleton).
+  - Tuần tự hóa `DocumentStatusChangedEvent` (UTF-8 JSON), gắn `Persistent = true`, `MessageId = EventId`, `CorrelationId`, `Type = EventType`, `Timestamp`, header `x-correlation-id` và `x-retry-count = 0`.
+  - Bọc trong `try/catch`: nếu RabbitMQ tạm ngừng hoặc timeout (5s), **không crash** và **không rollback transaction PostgreSQL đã commit**; ghi log cảnh báo và trả `EventPublishResult(Published: false, Warning: ...)`.
+- **Kết quả kiểm thử Ngày 5:**
+  - `dotnet build BaiKTHP_Phan_Tan.sln --no-restore`: thành công (**`0 Warning(s)`, `0 Error(s)`**).
+  - Smoke-test trực tiếp `DocApproval.DocumentApi` (cổng `5097`, `--Database:AutoMigrateOnStartup=false`): khởi động thành công dù RabbitMQ chưa chạy (nhờ lazy connection), `GET /` trả `200 OK` hiển thị đúng cấu hình RabbitMQ (`localhost:5672`, exchange `docapproval.events`).
+  - *Lưu ý:* Docker Desktop engine vẫn chưa bật (`dockerDesktopLinuxEngine` chưa chạy) nên chưa thể kiểm tra message thực tế trên RabbitMQ Management UI (`:15672`).
+- **Commit liên quan:**
+  - `dcb7dca` — `feat(contracts): add RetryReturnRoutingKey constant for retry queue dead-lettering`
+  - `a1a37fc` — `feat(document-api): add rabbitmq connection manager and durable topology declaration`
+  - `3256268` — `feat(document-api): publish DocumentStatusChangedEvent with graceful degradation`
+
+*(Các mục Ngày 6 → Ngày 11 sẽ được cập nhật cuốn chiếu khi từng giai đoạn hoàn tất.)*
 
 ---
 
