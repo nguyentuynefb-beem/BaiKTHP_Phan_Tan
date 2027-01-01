@@ -16,6 +16,7 @@ public static class RabbitMqConstants
     public const string RejectedRoutingKey = "document.rejected";
 
     public const string RetryRoutingKey = "notification.retry";
+    public const string RetryReturnRoutingKey = "document.retry";
     public const string DeadLetterRoutingKey = "notification.dlq";
 
     public const string RetryCountHeader = "x-retry-count";
