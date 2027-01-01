@@ -16,7 +16,10 @@ if (string.IsNullOrWhiteSpace(connectionString))
 builder.Services.AddDbContext<DocumentDbContext>(options =>
     options.UseNpgsql(connectionString));
 
-builder.Services.AddSingleton<IDocumentEventPublisher, LoggingDocumentEventPublisher>();
+builder.Services.Configure<RabbitMqOptions>(
+    builder.Configuration.GetSection(RabbitMqOptions.SectionName));
+builder.Services.AddSingleton<RabbitMqConnectionManager>();
+builder.Services.AddSingleton<IDocumentEventPublisher, RabbitMqDocumentEventPublisher>();
 
 builder.Services.AddOpenApi();
 
@@ -34,11 +37,17 @@ if (app.Environment.IsDevelopment())
     }
 }
 
-app.MapGet("/", () => Results.Ok(new
+app.MapGet("/", (IConfiguration config) => Results.Ok(new
 {
     service = "DocApproval.DocumentApi",
     status = "running",
     database = "document_db",
+    rabbitmq = new
+    {
+        host = config["RabbitMq:Host"],
+        port = config.GetValue("RabbitMq:Port", 5672),
+        exchange = "docapproval.events"
+    },
     endpoints = new[]
     {
         "POST /documents",
