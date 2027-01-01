@@ -20,8 +20,19 @@ public sealed class RabbitMqConnectionManager(
 
         if (!_topologyDeclared)
         {
-            await DeclareTopologyAsync(channel, cancellationToken);
-            _topologyDeclared = true;
+            await _connectionLock.WaitAsync(cancellationToken);
+            try
+            {
+                if (!_topologyDeclared)
+                {
+                    await DeclareTopologyAsync(channel, cancellationToken);
+                    _topologyDeclared = true;
+                }
+            }
+            finally
+            {
+                _connectionLock.Release();
+            }
         }
 
         return channel;

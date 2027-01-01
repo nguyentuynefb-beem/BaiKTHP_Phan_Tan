@@ -1,3 +1,4 @@
+using DocApproval.Contracts;
 using DocApproval.DocumentApi.Data;
 using DocApproval.DocumentApi.Endpoints;
 using DocApproval.DocumentApi.Infrastructure;
@@ -46,7 +47,7 @@ app.MapGet("/", (IConfiguration config) => Results.Ok(new
     {
         host = config["RabbitMq:Host"],
         port = config.GetValue("RabbitMq:Port", 5672),
-        exchange = "docapproval.events"
+        exchange = RabbitMqConstants.EventsExchange
     },
     endpoints = new[]
     {

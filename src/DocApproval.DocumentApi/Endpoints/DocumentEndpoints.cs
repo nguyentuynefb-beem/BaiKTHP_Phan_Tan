@@ -61,7 +61,6 @@ public static class DocumentEndpoints
     }
 
     private static async Task<IResult> CreateDocumentAsync(
-        CreateDocumentRequest request,
         HttpContext httpContext,
         DocumentDbContext db,
         ILoggerFactory loggerFactory,
@@ -80,6 +79,20 @@ public static class DocumentEndpoints
             return Results.Json(
                 new ApiError("FORBIDDEN_ROLE", $"Only '{UserRoles.Creator}' can create documents.", correlationId),
                 statusCode: StatusCodes.Status403Forbidden);
+        }
+
+        var (request, jsonError) = await ReadOptionalJsonAsync<CreateDocumentRequest>(httpContext, correlationId, cancellationToken);
+        if (jsonError is not null)
+        {
+            return jsonError;
+        }
+
+        if (request is null)
+        {
+            return Results.BadRequest(new ApiError(
+                "EMPTY_REQUEST_BODY",
+                "Request body is required when creating a document.",
+                correlationId));
         }
 
         var title = request.Title?.Trim();
@@ -178,14 +191,16 @@ public static class DocumentEndpoints
 
         if (!string.IsNullOrWhiteSpace(approverId))
         {
-            var trimmedApprover = approverId.Trim();
-            query = query.Where(d => d.AssignedApproverId == trimmedApprover);
+            var normalizedApprover = approverId.Trim().ToLowerInvariant();
+            query = query.Where(d =>
+                d.AssignedApproverId != null &&
+                d.AssignedApproverId.ToLower() == normalizedApprover);
         }
 
         if (!string.IsNullOrWhiteSpace(createdBy))
         {
-            var trimmedCreator = createdBy.Trim();
-            query = query.Where(d => d.CreatedBy == trimmedCreator);
+            var normalizedCreator = createdBy.Trim().ToLowerInvariant();
+            query = query.Where(d => d.CreatedBy.ToLower() == normalizedCreator);
         }
 
         var items = await query

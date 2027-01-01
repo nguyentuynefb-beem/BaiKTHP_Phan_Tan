@@ -10,6 +10,8 @@ public sealed record UserContext(string UserId, string Role)
 
 public static class UserContextExtensions
 {
+    public const int MaxUserIdLength = 100;
+
     public static bool TryGetUserContext(
         this HttpContext context,
         out UserContext? userContext,
@@ -29,6 +31,17 @@ public static class UserContextExtensions
             return false;
         }
 
+        var userId = rawUserId.Trim();
+        if (userId.Length > MaxUserIdLength)
+        {
+            userContext = null;
+            errorResult = Results.BadRequest(new ApiError(
+                "INVALID_USER_ID",
+                $"Header '{HttpHeaderConstants.UserId}' must be at most {MaxUserIdLength} characters.",
+                correlationId));
+            return false;
+        }
+
         if (string.IsNullOrWhiteSpace(rawRole) || !UserRoles.IsValid(rawRole.Trim()))
         {
             userContext = null;
@@ -40,7 +53,7 @@ public static class UserContextExtensions
         }
 
         userContext = new UserContext(
-            rawUserId.Trim(),
+            userId,
             UserRoles.Normalize(rawRole.Trim()));
         errorResult = null;
         return true;

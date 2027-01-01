@@ -14,11 +14,30 @@ public sealed class RabbitMqDocumentEventPublisher(
         DocumentStatusChangedEvent statusChangedEvent,
         CancellationToken cancellationToken = default)
     {
+        byte[] payload;
+        try
+        {
+            payload = JsonSerializer.SerializeToUtf8Bytes(statusChangedEvent, JsonOptions);
+        }
+        catch (JsonException ex)
+        {
+            logger.LogError(
+                ex,
+                "Failed to serialize event {EventType} ({EventId}) for Document {DocumentId} (CorrelationId={CorrelationId}).",
+                statusChangedEvent.EventType,
+                statusChangedEvent.EventId,
+                statusChangedEvent.DocumentId,
+                statusChangedEvent.CorrelationId);
+
+            return new EventPublishResult(
+                Published: false,
+                Warning: $"Event '{statusChangedEvent.EventType}' could not be serialized: {ex.Message}");
+        }
+
         try
         {
             await using var channel = await connectionManager.CreateChannelAsync(cancellationToken);
 
-            var payload = JsonSerializer.SerializeToUtf8Bytes(statusChangedEvent, JsonOptions);
             var properties = new BasicProperties
             {
                 Persistent = true,

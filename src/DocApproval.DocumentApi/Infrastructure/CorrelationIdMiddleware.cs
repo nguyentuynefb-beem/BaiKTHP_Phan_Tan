@@ -4,12 +4,23 @@ namespace DocApproval.DocumentApi.Infrastructure;
 
 public sealed class CorrelationIdMiddleware(RequestDelegate next, ILogger<CorrelationIdMiddleware> logger)
 {
+    public const int MaxCorrelationIdLength = 100;
+
     public async Task InvokeAsync(HttpContext context)
     {
         var incoming = context.Request.Headers[HttpHeaderConstants.CorrelationId].FirstOrDefault();
-        var correlationId = string.IsNullOrWhiteSpace(incoming)
-            ? Guid.NewGuid().ToString("N")
-            : incoming.Trim();
+        string correlationId;
+        if (string.IsNullOrWhiteSpace(incoming))
+        {
+            correlationId = Guid.NewGuid().ToString("N");
+        }
+        else
+        {
+            var trimmed = incoming.Trim();
+            correlationId = trimmed.Length > MaxCorrelationIdLength
+                ? trimmed[..MaxCorrelationIdLength]
+                : trimmed;
+        }
 
         context.Items[HttpHeaderConstants.CorrelationId] = correlationId;
         context.Response.OnStarting(() =>
