@@ -191,6 +191,23 @@ Client (Console .NET 10)
   - `a1a37fc` — `feat(document-api): add rabbitmq connection manager and durable topology declaration`
   - `3256268` — `feat(document-api): publish DocumentStatusChangedEvent with graceful degradation`
 
+#### Rà soát & khắc phục sau Ngày 5 (`feature/day-05-audit-fixes`)
+- **Đồng bộ cổng chạy local (`launchSettings.json`):** `DocApproval.DocumentApi` → `http://localhost:5000`, `DocApproval.NotificationService` → `http://localhost:5001` (khớp `.env.example` và `README.md`).
+- **Bảo vệ độ dài header khớp `varchar(100)` của DB:**
+  - `UserContext.cs`: từ chối `X-User-Id` dài quá `100` ký tự (`400 INVALID_USER_ID`).
+  - `CorrelationIdMiddleware.cs`: cắt an toàn `X-Correlation-Id` tối đa `100` ký tự.
+- **Đồng nhất lọc không phân biệt hoa/thường & chuẩn lỗi JSON:**
+  - `GET /documents?approverId=&createdBy=` chuẩn hóa `ToLower()` để khớp cách so sánh `OrdinalIgnoreCase` trong `DocumentWorkflowRules`.
+  - `POST /documents` dùng `ReadOptionalJsonAsync<CreateDocumentRequest>` trả đồng nhất `ApiError` (`400 INVALID_JSON` / `400 EMPTY_REQUEST_BODY`) kèm `correlationId`.
+- **Dọn mã nguồn & khóa topology RabbitMQ:**
+  - Xóa `LoggingDocumentEventPublisher.cs` (placeholder cũ không còn đăng ký trong DI).
+  - Thay chuỗi cứng `"docapproval.events"` trong `Program.cs` bằng `RabbitMqConstants.EventsExchange`.
+  - Khóa `_topologyDeclared` trong `_connectionLock` ở `RabbitMqConnectionManager` (tránh khai báo trùng khi có request đồng thời lúc khởi động) và tách lỗi `JsonException` ra ngoài khối `InvalidateConnectionAsync()` ở `RabbitMqDocumentEventPublisher`.
+- **Kết quả kiểm thử:**
+  - `dotnet build BaiKTHP_Phan_Tan.sln --no-restore`: **`0 Warning(s)`, `0 Error(s)`**.
+  - Smoke-test cổng `5095`: `X-Correlation-Id` dài `150` → echo `100` ký tự; `X-User-Id` dài `101` → `400 INVALID_USER_ID`; JSON lỗi → `400 INVALID_JSON`; body rỗng → `400 EMPTY_REQUEST_BODY`.
+- **Commit:** `6cfb971` — `fix: align launchSettings ports, header bounds, query casing and rabbitmq topology lock`
+
 *(Các mục Ngày 6 → Ngày 11 sẽ được cập nhật cuốn chiếu khi từng giai đoạn hoàn tất.)*
 
 ---
