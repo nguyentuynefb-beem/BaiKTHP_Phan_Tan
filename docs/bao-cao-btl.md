@@ -208,7 +208,41 @@ Client (Console .NET 10)
   - Smoke-test cổng `5095`: `X-Correlation-Id` dài `150` → echo `100` ký tự; `X-User-Id` dài `101` → `400 INVALID_USER_ID`; JSON lỗi → `400 INVALID_JSON`; body rỗng → `400 EMPTY_REQUEST_BODY`.
 - **Commit:** `6cfb971` — `fix: align launchSettings ports, header bounds, query casing and rabbitmq topology lock`
 
-*(Các mục Ngày 6 → Ngày 11 sẽ được cập nhật cuốn chiếu khi từng giai đoạn hoàn tất.)*
+### Ngày 6 (`02/01/2027`) — Notification Service: Database riêng (`notification_db`), Consumer & Idempotent Consumer
+- **Nhánh thực hiện:** `feature/day-06-notification-consumer` (xếp chồng trên `feature/day-05-audit-fixes`).
+- **Tích hợp gói NuGet trên `DocApproval.NotificationService`:** `Npgsql.EntityFrameworkCore.PostgreSQL` (`10.*`), `Microsoft.EntityFrameworkCore.Design` (`10.*`), `RabbitMQ.Client` (`7.*`), `Microsoft.AspNetCore.OpenApi` (`10.*`).
+- **Cơ sở dữ liệu riêng (`notification_db`):**
+  - `NotificationRecord.cs` → bảng `notifications` (`NewStatus` lưu dạng `varchar(32)`, index `(RecipientId, CreatedAt)`, `(DocumentId, CreatedAt)` và `EventId`).
+  - `ProcessedEvent.cs` → bảng `processed_events` (`EventId` làm **Primary Key** để chống xử lý trùng lặp ở tầng DB).
+  - `NotificationDbContext.cs`, `NotificationDbContextFactory.cs`, và migration `20270102025538_InitialCreate` (`Data/Migrations/`).
+  - Tách cấu hình `ConnectionStrings:NotificationDb`, `RabbitMq`, `Database:AutoMigrateOnStartup`, `Consumer:Enabled` trong `appsettings.json` / `appsettings.Development.json`.
+- **Consumer & Idempotent Consumer (`src/DocApproval.NotificationService/Messaging/`):**
+  - `RabbitMqTopology.cs`: tự khai báo lại cùng topology durable (`docapproval.events`, `docapproval.retry`, `docapproval.dlx`, main queue, retry queue TTL `5000ms`, DLQ) để `NotificationService` vẫn chạy an toàn ngay cả khi khởi động trước `DocumentApi`.
+  - `NotificationProcessor.cs`: xử lý trong **DB transaction**:
+    1. Kiểm tra `ProcessedEvents` theo `EventId`; nếu đã tồn tại → bỏ qua và trả `IsDuplicate = true`.
+    2. Tạo thông báo cho cả `CreatedBy` và `AssignedApproverId` (khử trùng lặp không phân biệt hoa/thường), ghi cùng lúc `ProcessedEvent` và `NotificationRecord`.
+    3. Bắt race-condition vi phạm khóa chính PostgreSQL (`SqlState == 23505` / `PostgresErrorCodes.UniqueViolation`) → rollback và coi là bản sao hợp lệ.
+    4. Sau khi commit mới gọi `INotificationDispatcher` (tạm dùng `LoggingNotificationDispatcher`, sẵn sàng thay bằng SignalR `IHubContext<NotificationHub>` ở Ngày 7).
+  - `DocumentEventConsumerService.cs` (`BackgroundService`):
+    - Dùng `manual ACK` (`autoAck: false`), `BasicQos` (`PrefetchCount = 10`), vòng lặp tự reconnect mỗi `5s` khi broker tạm dừng (không làm crash web host).
+    - Poison message / JSON lỗi → `BasicNack(..., requeue: false)` để đẩy vào DLQ. *(Ngày 9 sẽ nâng cấp nhánh lỗi tạm thời sang Retry Queue TTL với `x-retry-count` tối đa 3 lần.)*
+- **REST Endpoint & OpenAPI (`NotificationEndpoints.cs`, `Program.cs`):**
+  - `GET /notifications?userId=&documentId=&limit=` (lọc không phân biệt hoa/thường, giới hạn `1..200`, mặc định `50`; trả `400 INVALID_DOCUMENT_ID` nếu `documentId` không phải GUID).
+  - `GET /` và `/openapi/v1.json` (ở `Development`).
+- **Kết quả kiểm thử Ngày 6:**
+  - `dotnet build BaiKTHP_Phan_Tan.sln --no-restore`: thành công (**`0 Warning(s)`, `0 Error(s)`**).
+  - `dotnet ef migrations script --idempotent`: sinh DDL PostgreSQL hợp lệ cho `notifications`, `processed_events` (`PK_processed_events`), và 3 chỉ mục.
+  - Smoke-test trực tiếp `DocApproval.NotificationService` (cổng `5094`, `--Database:AutoMigrateOnStartup=false`, `Consumer:Enabled=true`):
+    - Web host hoạt động bình thường dù RabbitMQ chưa chạy (`GET /` → `200 OK`, queue `notification.document-events`).
+    - `GET /openapi/v1.json` → `200 OK` (`/`, `/notifications`).
+    - `GET /notifications?documentId=not-a-guid` → `400 INVALID_DOCUMENT_ID`.
+  - *Lưu ý:* Docker Desktop chưa bật nên chưa test consume message & chống trùng thực tế trên container PostgreSQL/RabbitMQ.
+- **Commit liên quan:**
+  - `b6fdf02` — `feat(notification-service): add notification dbcontext, entities and migration`
+  - `acdaf41` — `feat(notification-service): implement resilient rabbitmq consumer with idempotency`
+  - `328e06b` — `feat(notification-service): expose GET /notifications query endpoint and openapi`
+
+*(Các mục Ngày 7 → Ngày 11 sẽ được cập nhật cuốn chiếu khi từng giai đoạn hoàn tất.)*
 
 ---
 
